@@ -1,0 +1,274 @@
+---
+title: "p8105_hw5_om2372"
+author: "Olivia Martinez"
+date: "2025-11-14"
+output: github_document
+---
+
+```{r}
+# This is the solution for Problem 1. 
+library(tidyverse)
+
+# Function to check for matching or duplicate birthdays. 
+birthday_sim <- function(n) {
+  bdays <- sample(1:365, size = n, replace = TRUE)
+  any(duplicated(bdays))
+}
+
+# Run the simulation for group sizes 2 to 50. 
+set.seed(123)  # For reproducibility.
+
+results <- 
+  tibble(group_size = 2:50) %>%
+  mutate(
+
+# Run the function 10000 times for each group size. 
+    sims = map(group_size, ~ replicate(10000, birthday_sim(.x))),
+    
+# Compute the probability of sharing a birthday. 
+    prob_shared = map_dbl(sims, mean)
+  )
+
+# Plot the probability vs. group size. 
+results %>%
+  ggplot(aes(x = group_size, y = prob_shared)) +
+  geom_line() +
+  geom_point() +
+  labs(
+    title = "The Probability of at Least Two People Sharing a Birthday",
+    x = "Group Size (number of people)",
+    y = "Probability"
+  ) +
+  theme_minimal()
+
+# The plot "The Probability of at Least Two People Sharing a Birthday" shows that the probability of at least two people sharing a birthday increases rapidly as the group gets larger. This probability becomes greater than 0.50 at about 23 people, which matches the classic birthday paradox. The sharp increase happens because the number of possible pairs grows much faster than the number of people added. By the time the group reaches fifty people, the probability is close to one.
+```
+```{r}
+# This is the solution for Problem 2.
+library(tidyverse)
+
+# Function to simulate one dataset and run a one-sample t-test.
+one_sim <- function(mu, n = 30, sigma = 5) {
+  
+# Show n observations from a Normal(mu, sigma) distribution.
+  x_values <- rnorm(n, mean = mu, sd = sigma)
+  
+# Fit a one-sample t-test of H0: mu = 0.
+  t_out <- t.test(x_values, mu = 0)
+  
+# Give a one-row tibble with the true mu, estimate, and p-value.
+  tibble(
+    mu = mu,
+    mu_hat = unname(t_out$estimate),  # sample mean.
+    p_value = t_out$p.value
+  )
+}
+
+# Set the seed for reproducibility.
+set.seed(123)
+
+# Create number of simulations for each true mean.
+n_sims <- 5000
+
+# Show true mean values to consider.
+mu_values <- 0:6
+
+# Run the simulations for each value of mu.
+sim_results <- map_dfr(mu_values, function(m) {
+  sim_list <- replicate(n_sims, one_sim(m), simplify = FALSE)
+  bind_rows(sim_list)
+})
+
+# Compute power (proportion of rejections) for each true mean mu.
+power_results <- 
+  sim_results |>
+  group_by(mu) |>
+  summarize(
+    power = mean(p_value < 0.05)
+  )
+
+# Plot the power as a function of mu.
+power_results |>
+  ggplot(aes(x = mu, y = power)) +
+  geom_line() +
+  geom_point() +
+  labs(
+    title = "Power of a One-Sample t-Test Across Effect Sizes",
+    x = "True Mean (mu)",
+    y = "Power"
+  ) +
+  theme_minimal()
+
+# Summarize estimates of mu_hat across all samples and across rejections.
+mu_summary <- 
+  sim_results |>
+  group_by(mu) |>
+  summarize(
+    mean_mu_hat = mean(mu_hat),
+    mean_mu_hat_reject = mean(mu_hat[p_value < 0.05])
+  )
+
+# Make the data long so both summaries can be plotted together.
+mu_summary_long <- 
+  mu_summary |>
+  pivot_longer(
+    mean_mu_hat:mean_mu_hat_reject,
+    names_to = "sample_type",
+    values_to = "avg_mu_hat"
+  ) |>
+  mutate(
+    sample_type = recode(
+      sample_type,
+      mean_mu_hat = "All samples",
+      mean_mu_hat_reject = "Samples with rejection"
+    )
+  )
+
+# Plot average mu_hat vs true mu for both sets of samples.
+mu_summary_long |>
+  ggplot(aes(x = mu, y = avg_mu_hat, color = sample_type)) +
+  geom_line() +
+  geom_point() +
+  labs(
+    title = "Average Estimates of mu_hat Across Simulation Settings",
+    x = "True Mean (mu)",
+    y = "Average Estimate of mu_hat",
+    color = "Sample Set"
+  ) +
+  theme_minimal()
+
+# The plot "Power of a One-Sample t-Test Across Effect Sizes" shows that power increases as the true mean gets farther from zero. When the effect size is small, the test has trouble detecting a difference, so power is low. As the true mean becomes larger, the sample mean moves further from the null value, making it easier for the test to reject the null hypothesis. By the time the true mean reaches about 4 or higher, the test almost always rejects the null.
+
+# For the plot "Average Estimates of mu_hat Across Simulation Settings," across all simulations, the average estimate of μ̂ is close to the true value of μ, which shows that the sample mean is an unbiased estimator. However, if we look only at the simulations where the null hypothesis was rejected, the average μ̂ is higher than the true value when μ is small. This happens because rejection tends to occur only when the sample mean is unusually far from zero, so this selected group of samples is biased upward.
+```
+
+```{r}
+# This is the solution for Problem 3.
+library(tidyverse)
+library(broom)
+
+homicides =
+  read_csv("Assignment data files/homicide-data.csv",
+           show_col_types = FALSE)
+
+# Create city_state and unsolved indicator. 
+homicides_clean =
+  homicides %>%
+  mutate(
+    city_state = str_c(city, ", ", state),
+    unsolved = disposition %in% c("Closed without arrest", "Open/No arrest")
+  )
+
+# Overall summary of the homcide data.
+raw_summary =
+  homicides_clean %>%
+  summarize(
+    total_cases       = n(),
+    total_cities      = n_distinct(city_state),
+    total_unsolved    = sum(unsolved),
+    proportion_unsolved = total_unsolved / total_cases
+  )
+
+raw_summary
+
+# Create summary within each city. 
+city_summary =
+  homicides_clean %>%
+  group_by(city_state) %>%
+  summarize(
+    n_homicides  = n(),
+    n_unsolved   = sum(unsolved),
+    prop_unsolved = n_unsolved / n_homicides,
+    .groups = "drop"
+  )
+
+city_summary
+
+# The raw dataset contains 52,179 homicide records compiled by the Washington Post from large U.S. cities, with each row representing a single homicide case. Key variables include victim characteristics (name, age, sex, and race), the city and state where the homicide occurred, the date the case was reported, and the case disposition (such as “Closed by arrest,” “Closed without arrest,” or “Open/No arrest”). A city_state variable (e.g., “Baltimore, MD”) was created along with an unsolved indicator marking cases classified as either “Closed without arrest” or “Open/No arrest.” In total, 26,505 of the 52,179 homicides (approximately 51%) were categorized as unsolved. The dataset was then summarized within each city_state to obtain the total number of homicides, the number of unsolved homicides, and the proportion of cases that remained unsolved in each city.
+
+# Filter for proportion of unsolved homicides in Baltimore, MD. 
+baltimore =
+  city_summary %>%
+  filter(city_state == "Baltimore, MD")
+
+baltimore
+
+# Run prop.test for Baltimore. 
+baltimore_test =
+  prop.test(
+    x = baltimore$n_unsolved,
+    n = baltimore$n_homicides
+  )
+
+# Organize the output, pull the estimate and confidence interval. 
+baltimore_results =
+  baltimore_test %>%
+  broom::tidy() %>%
+  select(estimate, conf.low, conf.high)
+
+baltimore_results
+
+#For Baltimore, MD, an estimated 64.6% of homicides are classified as unsolved. The 95% confidence interval for this proportion ranges from approximately 0.628 to 0.663, indicating that well over half of homicide cases in the city remain open or were closed without an arrest.
+
+# Run prop.test for each city using a tidy pipeline. 
+city_props =
+  city_summary %>%
+  mutate(
+    city_test = map2(
+      .x = n_unsolved,
+      .y = n_homicides,
+      ~ prop.test(x = .x, n = .y)
+    ),
+    city_tidy = map(city_test, broom::tidy)
+  ) %>%
+  unnest(city_tidy) %>%
+  select(
+    city_state,
+    n_homicides,
+    n_unsolved,
+    estimate,
+    conf.low,
+    conf.high
+  )
+
+city_props
+
+# Create abbreviated city labels to improve readability for plot.
+city_props_clean <-
+  city_props %>%
+  mutate(
+    city_label = case_when(
+      city_state == "San Francisco, CA" ~ "SF, CA",
+      city_state == "San Diego, CA" ~ "SD, CA",
+      city_state == "San Antonio, TX" ~ "SA, TX",
+      city_state == "San Bernardino, CA" ~ "SB, CA",
+      city_state == "Los Angeles, CA" ~ "LA, CA",
+      city_state == "New Orleans, LA" ~ "NOLA, LA",
+      city_state == "Oklahoma City, OK" ~ "OKC, OK",
+      city_state == "Kansas City, MO" ~ "KC, MO",
+      city_state == "Washington, DC" ~ "DC",
+      TRUE ~ city_state
+    )
+  )
+
+# Plot of estimated proportions with confidence intervals for each city of unsolved homicides.
+city_props_clean %>%
+  mutate(city_label = fct_reorder(city_label, estimate)) %>%
+  ggplot(aes(x = city_label, y = estimate)) +
+  geom_point(shape = 21, fill = "red", color = "black", size = 1.5) +
+  geom_errorbar(aes(ymin = conf.low, ymax = conf.high),
+                width = 0.2,
+                color = "grey20",
+                linewidth = 0.5) +
+  coord_flip() +
+  labs(
+    title = "Estimated Proportion of Unsolved Homicides by City",
+    x = "U.S. City",
+    y = "Estimated Proportion Unsolved Homicides"
+  ) +
+  theme_minimal(base_size = 10) +
+  theme(
+    axis.text.y = element_text(size = 6),
+    plot.title = element_text(face = "bold")
+  )
+```
